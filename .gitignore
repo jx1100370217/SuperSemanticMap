@@ -1,0 +1,9 @@
+# 数据产物 / 缓存 / 第三方
+outputs/
+third_party/
+__pycache__/
+*.pyc
+*.egg-info/
+*.log
+.DS_Store
+depth_cache/

@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>增量建图</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22e0; --line:#30363d; --fg:#e6edf3; --dim:#8b949e;
+          --acc:#58a6ff; --ok:#3fb950; --err:#f85149; --warn:#d29922; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--fg); font:14px 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; overflow:hidden; }
+  #c { position:fixed; inset:0; }
+  #panel { position:fixed; top:12px; left:12px; width:340px; background:var(--panel); backdrop-filter:blur(8px);
+           border:1px solid var(--line); border-radius:12px; padding:14px; z-index:5; max-height:calc(100vh - 24px); overflow-y:auto; }
+  #panel h3 { font-size:15px; margin-bottom:10px; }
+  label { display:block; font-size:12px; color:var(--dim); margin:8px 0 4px; }
+  input[type=text], input[type=file] { width:100%; background:#0d1117; border:1px solid var(--line);
+           border-radius:8px; color:var(--fg); padding:8px 10px; font-size:13px; outline:none; }
+  input:focus { border-color:var(--acc); }
+  .chk { display:flex; align-items:center; gap:7px; margin:10px 0; color:var(--dim); font-size:13px; cursor:pointer; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  button { flex:1; border:1px solid var(--line); border-radius:8px; padding:9px; cursor:pointer; font-size:14px; background:#21262d; color:var(--fg); }
+  button:hover { border-color:var(--acc); }
+  #start { background:#238636; border-color:#238636; }
+  #stop { background:#6e2b2b; border-color:#6e2b2b; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  #progwrap { height:8px; background:#0d1117; border-radius:4px; margin-top:14px; overflow:hidden; border:1px solid var(--line); }
+  #bar { height:100%; width:0; background:linear-gradient(90deg,#1f6feb,#58a6ff); transition:width .4s; }
+  #stage { font-size:13px; margin-top:8px; color:var(--acc); min-height:18px; }
+  #stats { font-size:12px; color:var(--dim); margin-top:8px; line-height:1.7; }
+  #stats b { color:var(--fg); }
+  #log { font-size:11px; color:var(--dim); margin-top:10px; max-height:150px; overflow-y:auto; white-space:pre-wrap;
+         background:#0d1117; border-radius:6px; padding:6px; border:1px solid var(--line); display:none; }
+  .led { width:9px; height:9px; border-radius:50%; display:inline-block; margin-right:5px; background:var(--dim); }
+  .led.run { background:var(--warn); animation:bl 1s infinite; }
+  .led.ok { background:var(--ok); }
+  @keyframes bl { 50%{opacity:.3} }
+  #hint { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); font-size:12.5px; color:var(--dim);
+          background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 16px; }
+  #toast { position:fixed; top:16px; left:50%; transform:translateX(-50%); background:#1f6feb; color:#fff;
+           padding:9px 18px; border-radius:8px; opacity:0; transition:.3s; pointer-events:none; z-index:20; }
+  #maps { margin-top:14px; border-top:1px solid var(--line); padding-top:10px; }
+  #maps .hdr { display:flex; justify-content:space-between; align-items:center; }
+  #maps .hdr span { cursor:pointer; color:var(--acc); font-size:13px; }
+  .maprow { display:flex; justify-content:space-between; align-items:center; gap:6px; padding:6px 8px;
+            margin-top:6px; background:#0d1117; border:1px solid var(--line); border-radius:7px; }
+  .maprow.cur { border-color:var(--ok); }
+  .maprow .nm { font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .maprow .nm small { color:var(--dim); }
+  .cur-tag { color:var(--ok); font-size:11px; white-space:nowrap; }
+  .mini { flex:none; padding:4px 8px; font-size:11px; border-radius:6px; }
+  .mini.del { color:var(--err); border-color:#6e2b2b; }
+  .mini.del.confirm { background:#6e2b2b; color:#fff; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <h3>🔨 增量建图 <span id="led" class="led"></span></h3>
+  <label>原始建图数据路径（服务器绝对路径）</label>
+  <input type="text" id="path" value="/home/jx/datas/0709/20260709_085938/YR-ROBOT-1421823017780_20260709_085938">
+  <label>或 选择数据文件夹（大数据建议用上方路径）</label>
+  <input type="file" id="folder" webkitdirectory directory>
+  <label>地图命名</label>
+  <input type="text" id="mapname" value="my_map_01">
+  <div class="chk" style="color:var(--ok)">✓ 实例建图 + 语义区域生长 + OCR标牌 + 实例描述 同步进行</div>
+  <input type="checkbox" id="doregion" checked hidden>
+  <div class="row">
+    <button id="start">▶ 开始建图</button>
+    <button id="stop" disabled>■ 停止</button>
+  </div>
+  <div id="progwrap"><div id="bar"></div></div>
+  <div id="stage">就绪 — 填写数据路径与地图名，点击开始建图</div>
+  <div id="stats"></div>
+  <pre id="log"></pre>
+  <div id="maps">
+    <div class="hdr"><label style="margin:0">🗺 已建地图（「设为当前」= 导航用此图）</label><span id="refreshmaps" title="刷新">↻</span></div>
+    <div id="maplist"></div>
+  </div>
+</div>
+<div id="hint">增量建图过程实时展示：点云逐步稠密 · 实例逐个出现 · 完成后语义区域划分。可随时停止/重建。</div>
+<div id="toast"></div>
+
+<script src="/web/three.min.js"></script>
+<script src="/web/OrbitControls.js"></script>
+<script>
+'use strict';
+const PALETTE = [[230,25,75],[60,180,75],[255,225,25],[0,130,200],[245,130,48],[145,30,180],[70,240,240],[240,50,230],[210,245,60],[250,190,212],[0,128,128],[220,190,255],[170,110,40],[255,250,200],[128,0,0],[170,255,195],[128,128,0],[255,215,180],[0,0,128],[128,128,128]];
+const $ = s => document.querySelector(s);
+const toast = m => { const t = $('#toast'); t.textContent = m; t.style.opacity = 1; setTimeout(() => t.style.opacity = 0, 3000); };
+
+// ---- 地图管理: 列表 / 设为导航地图 / 删除 ----
+async function loadMaps() {
+  let d;
+  try { d = await fetch('/api/maps?t=' + Date.now()).then(r => r.json()); } catch (e) { return; }
+  const el = $('#maplist');
+  if (!d.maps || !d.maps.length) { el.innerHTML = '<div style="color:var(--dim);font-size:12px;margin-top:6px">暂无地图，先建图</div>'; return; }
+  el.innerHTML = d.maps.map(m => {
+    const info = m.ready ? `<small>实例${m.n_inst}·标牌${m.n_sign}</small>`
+      : (m.building ? '<small style="color:var(--warn)">建图中…</small>' : '<small style="color:var(--warn)">未建完</small>');
+    const curTag = m.current ? '<span class="cur-tag">● 当前</span>' : '';
+    const act = (m.current || !m.ready) ? '' : `<button class="mini" onclick="activateMap('${m.name}')">设为当前</button>`;
+    return `<div class="maprow ${m.current ? 'cur' : ''}">
+      <span class="nm" title="${m.name}">${m.name} ${info} ${curTag}</span>
+      <span style="display:flex;gap:5px">${act}<button class="mini del" onclick="deleteMap('${m.name}', this)">删除</button></span></div>`;
+  }).join('');
+}
+async function activateMap(name) {
+  const r = await fetch('/api/maps/activate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }).then(r => r.json());
+  if (r.error) return toast('✗ ' + r.error);
+  toast('✓ 已设为导航地图「' + name + '」，切到「可视化导航」即用此图');
+  loadMaps();
+}
+async function deleteMap(name, btn) {
+  if (!btn.classList.contains('confirm')) {   // 二次点击确认, 避免 window.confirm 阻塞
+    btn.classList.add('confirm'); btn.textContent = '确定删除?';
+    setTimeout(() => { btn.classList.remove('confirm'); btn.textContent = '删除'; }, 3000);
+    return;
+  }
+  const r = await fetch('/api/maps/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }).then(r => r.json());
+  if (r.error) return toast('✗ ' + r.error);
+  toast('✓ 已删除地图「' + name + '」' + (r.was_current ? '（当前导航地图已清空，请另设一张）' : ''));
+  loadMaps();
+}
+
+let scene, camera, renderer, controls, bgPts, instGroup, robot, regionGroup, regionLabelGroup;
+let polling = false, lastVer = -1, framed = false;
+
+function init3d() {
+  renderer = new THREE.WebGLRenderer({ canvas: $('#c'), antialias: true });
+  renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  scene = new THREE.Scene(); scene.background = new THREE.Color(0x0d1117);
+  camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.05, 400); camera.up.set(0, 0, 1);
+  camera.position.set(6, -14, 16);
+  controls = new THREE.OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI * 0.495;
+  scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+  instGroup = new THREE.Group(); scene.add(instGroup);
+  regionGroup = new THREE.Group(); scene.add(regionGroup);
+  regionLabelGroup = new THREE.Group(); scene.add(regionLabelGroup);
+  robot = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.6, 16), new THREE.MeshBasicMaterial({ color: 0xf0883e }));
+  robot.rotation.x = Math.PI / 2; robot.visible = false; scene.add(robot);
+  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+  (function anim() { requestAnimationFrame(anim); controls.update(); renderer.render(scene, camera); })();
+}
+
+async function fetchBin(url, T) { const r = await fetch(url + '?t=' + Date.now()); if (!r.ok) throw 0; return new T(await r.arrayBuffer()); }
+
+async function updateScene() {
+  try {
+    const [xyz, rgb] = await Promise.all([fetchBin('/live/bg_xyz.bin', Float32Array), fetchBin('/live/bg_rgb.bin', Uint8Array)]);
+    if (bgPts) { bgPts.geometry.dispose(); scene.remove(bgPts); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(xyz, 3));
+    const col = new Float32Array(rgb.length); for (let i = 0; i < rgb.length; i++) col[i] = rgb[i] / 255;
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    bgPts = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.04, vertexColors: true })); scene.add(bgPts);
+    if (!framed && xyz.length) { const c = g.boundingSphere ? 0 : (g.computeBoundingBox(), g.boundingBox.getCenter(new THREE.Vector3())); controls.target.copy(c); framed = true; }
+  } catch (e) {}
+  try {
+    const insts = await fetch('/live/insts.json?t=' + Date.now()).then(r => r.json());
+    instGroup.clear();
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    for (const it of insts) {
+      const c = PALETTE[it.id % PALETTE.length];
+      const [lo, hi] = it.bbox;
+      const eg = new THREE.LineSegments(new THREE.EdgesGeometry(box),
+        new THREE.LineBasicMaterial({ color: new THREE.Color(c[0]/255, c[1]/255, c[2]/255), transparent: true, opacity: it.active ? 0.9 : 0.4 }));
+      eg.position.set((lo[0]+hi[0])/2, (lo[1]+hi[1])/2, (lo[2]+hi[2])/2);
+      eg.scale.set(Math.max(hi[0]-lo[0],.05), Math.max(hi[1]-lo[1],.05), Math.max(hi[2]-lo[2],.05));
+      instGroup.add(eg);
+    }
+  } catch (e) {}
+  try {   // 实时区域生长 (地面色块 + 中文名)
+    const regs = await fetch('/live/regions_live.json?t=' + Date.now()).then(r => r.json());
+    regionGroup.clear(); regionLabelGroup.clear();
+    for (let k = 0; k < regs.length; k++) {
+      const r = regs[k], c = PALETTE[r.id % PALETTE.length];
+      const pos = new Float32Array(r.cells.length * 3);
+      let mx = 0, my = 0;
+      for (let i = 0; i < r.cells.length; i++) { pos[3*i]=r.cells[i][0]; pos[3*i+1]=r.cells[i][1]; pos[3*i+2]=-0.9; mx+=r.cells[i][0]; my+=r.cells[i][1]; }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      regionGroup.add(new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(c[0]/255,c[1]/255,c[2]/255), size: 0.22, transparent: true, opacity: 0.5 })));
+      regionLabelGroup.add(mkLabel(r.name, c, mx/r.cells.length, my/r.cells.length));
+    }
+  } catch (e) {}
+}
+async function loadFinalMap() {
+  // 建图完成后从最终 navmap 加载 (完整点云 + finalize 区域 + 实例框), 与导航 tab 一致
+  try {
+    const [xyz, rgb] = await Promise.all([fetchBin('/navmap/bg_xyz.bin', Float32Array), fetchBin('/navmap/bg_rgb.bin', Uint8Array)]);
+    if (bgPts) { bgPts.geometry.dispose(); scene.remove(bgPts); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(xyz, 3));
+    const col = new Float32Array(rgb.length); for (let i = 0; i < rgb.length; i++) col[i] = rgb[i] / 255;
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    bgPts = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.035, vertexColors: true })); scene.add(bgPts);
+  } catch (e) {}
+  try {
+    const insts = await fetch('/navmap/instances.json?t=' + Date.now()).then(r => r.json());
+    instGroup.clear(); const box = new THREE.BoxGeometry(1, 1, 1);
+    for (const it of insts) {
+      if (!it.bbox) continue;
+      const c = PALETTE[it.id % PALETTE.length], [lo, hi] = it.bbox;
+      const eg = new THREE.LineSegments(new THREE.EdgesGeometry(box),
+        new THREE.LineBasicMaterial({ color: new THREE.Color(c[0]/255,c[1]/255,c[2]/255), transparent: true, opacity: 0.85 }));
+      eg.position.set((lo[0]+hi[0])/2, (lo[1]+hi[1])/2, (lo[2]+hi[2])/2);
+      eg.scale.set(Math.max(hi[0]-lo[0],.05), Math.max(hi[1]-lo[1],.05), Math.max(hi[2]-lo[2],.05));
+      instGroup.add(eg);
+    }
+  } catch (e) {}
+  try {
+    const rd = await fetch('/navmap/regions.json?t=' + Date.now()).then(r => r.json());
+    regionGroup.clear(); regionLabelGroup.clear();
+    for (const r of rd.regions) {
+      const c = r.color, pos = new Float32Array(r.cells.length * 3);
+      let mx = 0, my = 0;
+      for (let i = 0; i < r.cells.length; i++) { pos[3*i]=r.cells[i][0]; pos[3*i+1]=r.cells[i][1]; pos[3*i+2]=-0.9; mx+=r.cells[i][0]; my+=r.cells[i][1]; }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      regionGroup.add(new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(c[0]/255,c[1]/255,c[2]/255), size: 0.22, transparent: true, opacity: 0.5 })));
+      regionLabelGroup.add(mkLabel(r.name, c, mx/r.cells.length, my/r.cells.length));
+    }
+  } catch (e) {}
+}
+
+function mkLabel(text, c, x, y) {
+  const cv = document.createElement('canvas'); let x2 = cv.getContext('2d');
+  x2.font = '700 34px "Microsoft YaHei",sans-serif'; const w = x2.measureText(text).width + 24;
+  cv.width = w; cv.height = 46; x2 = cv.getContext('2d'); x2.font = '700 34px "Microsoft YaHei",sans-serif';
+  x2.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},0.9)`; x2.fillRect(0,0,w,46);
+  x2.fillStyle = '#fff'; x2.textBaseline = 'middle'; x2.fillText(text, 12, 25);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false, transparent: true }));
+  s.scale.set(w/70, 46/70, 1); s.position.set(x, y, 1.2); s.renderOrder = 10; return s;
+}
+
+async function poll() {
+  let st;
+  try { st = await fetch('/api/build/status?t=' + Date.now()).then(r => r.json()); } catch (e) { if (polling) setTimeout(poll, 1500); return; }
+  if (st.stage) { $('#stage').textContent = st.stage.stage; $('#bar').style.width = st.stage.pct + '%'; }
+  if (st.progress) {
+    const p = st.progress;
+    let ex = ''; try { const e = await fetch('/live/extra.json?t=' + Date.now()).then(r => r.json()); ex = ` · 区域 <b>${e.n_region}</b> · 标牌 <b>${e.n_sign_obs}</b> · 描述 <b>${e.n_desc}</b>`; } catch (e) {}
+    $('#stats').innerHTML = `建图帧 <b>${p.frame}/${p.total}</b> · 实例 <b>${p.n_inst}</b> · 点云 <b>${(p.bg_pts/1e6).toFixed(2)}M</b> · <b>${p.fps}</b> fps${ex}`;
+    if (p.robot) { robot.position.set(p.robot[0], p.robot[1], p.robot[2] - 1.0); robot.visible = true; }
+    if (p.ver !== lastVer) { lastVer = p.ver; updateScene(); }
+  }
+  $('#led').className = 'led ' + (st.running ? 'run' : (st.done ? 'ok' : ''));
+  if (st.done) {
+    const sp = st.done.stopped;
+    $('#stage').textContent = sp
+      ? '⏹ 已停止 —「' + (st.done.map_name || '') + '」已导出部分地图 (' + (st.done.frames_built || 0) + ' 帧)'
+      : '✅ 建图完成 —「' + (st.done.map_name || '') + '」';
+    $('#bar').style.width = '100%';
+    polling = false; $('#start').disabled = false; $('#stop').disabled = true;
+    loadFinalMap();   // 完成或停止都加载 navmap(完整点云+finalize区域+实例), 与导航 tab 一致
+    loadMaps();       // 刷新地图列表 (新地图出现 / 当前标记更新)
+    toast(sp ? '已停止，部分地图已导出并设为当前地图，切到「可视化导航」tab 查看已建部分'
+             : '建图完成！已自动设为当前地图, 切到「可视化导航」tab 即可导航');
+    return;
+  }
+  if (!st.running && lastVer >= 0) {  // 进程退出但无 done = 收尾出错/异常退出 (正常停止会写 done)
+    $('#stage').textContent = '⚠ 异常结束, 未导出地图 (exit ' + (st.exit ?? '?') + ')';
+    polling = false; $('#start').disabled = false; $('#stop').disabled = true; return;
+  }
+  if (polling) setTimeout(poll, 1500);
+}
+
+$('#folder').onchange = e => {
+  const f = e.target.files[0];
+  if (f && f.webkitRelativePath) {
+    const top = f.webkitRelativePath.split('/')[0];
+    toast('已选文件夹「' + top + '」— 浏览器无法获取绝对路径, 请在上方路径框填写其服务器完整路径');
+  }
+};
+$('#start').onclick = async () => {
+  const data_path = $('#path').value.trim(), map_name = $('#mapname').value.trim();
+  if (!data_path || !map_name) { toast('请填写数据路径和地图名'); return; }
+  $('#start').disabled = true; framed = false; lastVer = -1;
+  $('#stage').textContent = '启动建图子进程…';
+  const r = await fetch('/api/build/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data_path, map_name, regions: $('#doregion').checked }) }).then(r => r.json());
+  if (r.error) { toast('启动失败: ' + r.error); $('#start').disabled = false; return; }
+  toast('建图已启动「' + r.map_name + '」');
+  $('#stop').disabled = false; polling = true; poll();
+};
+$('#stop').onclick = async () => {
+  await fetch('/api/build/stop', { method: 'POST' });
+  toast('已发送停止'); $('#stop').disabled = true;
+};
+
+init3d();
+$('#refreshmaps').onclick = loadMaps;
+poll();  // 页面加载先查一次(可能已有任务在跑)
+loadMaps();  // 加载已建地图列表
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>SuperSemanticMap · 时空 SLAM 平台</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --acc:#58a6ff; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--fg); font:14px -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; overflow:hidden; }
+  #tabbar { height:46px; background:var(--panel); border-bottom:1px solid var(--line);
+            display:flex; align-items:center; padding:0 14px; gap:6px; }
+  .brand { font-weight:800; font-size:17px; margin-right:20px; }
+  .brand span { color:var(--acc); }
+  #tabbar a { color:var(--dim); text-decoration:none; padding:8px 18px; border-radius:8px;
+              font-size:14.5px; cursor:pointer; user-select:none; transition:.15s; }
+  #tabbar a:hover { color:var(--fg); background:#21262d; }
+  #tabbar a.active { background:#1f6feb; color:#fff; }
+  #frame { width:100vw; height:calc(100vh - 46px); border:0; display:block; background:var(--bg); }
+</style>
+</head>
+<body>
+<div id="tabbar">
+  <div class="brand">Super<span>Map</span> 时空SLAM平台</div>
+  <a data-src="/build">🔨 增量建图</a>
+  <a data-src="/nav" class="active">🧭 可视化导航</a>
+  <a data-src="/manage">📋 节点/区域管理</a>
+</div>
+<iframe id="frame" src="/nav" allow="fullscreen"></iframe>
+<script>
+  const frame = document.getElementById('frame');
+  document.querySelectorAll('#tabbar a').forEach(a => a.onclick = () => {
+    if (a.classList.contains('active')) return;
+    document.querySelectorAll('#tabbar a').forEach(x => x.classList.remove('active'));
+    a.classList.add('active');
+    frame.src = a.dataset.src;
+  });
+</script>
+</body>
+</html>

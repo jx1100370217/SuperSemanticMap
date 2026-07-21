@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>SuperSemanticMap · 4D 场景图导航</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22e0; --line:#30363d; --fg:#e6edf3; --dim:#8b949e;
+          --acc:#58a6ff; --ok:#3fb950; --warn:#d29922; --err:#f85149; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; overflow:hidden; }
+  #c3d { position:fixed; inset:0; }
+  .panel { position:fixed; background:var(--panel); backdrop-filter:blur(8px);
+           border:1px solid var(--line); border-radius:10px; padding:10px 12px; z-index:5; }
+  /* 顶栏 */
+  #top { top:10px; left:10px; right:352px; display:flex; gap:8px; align-items:center; }
+  #top h1 { font-size:15px; white-space:nowrap; margin-right:4px; }
+  #top h1 span { color:var(--acc); }
+  #instr { flex:1; min-width:120px; background:#0d1117; border:1px solid var(--line); border-radius:8px;
+           color:var(--fg); padding:8px 10px; font-size:14px; outline:none; }
+  #instr:focus { border-color:var(--acc); }
+  button { background:#21262d; color:var(--fg); border:1px solid var(--line); border-radius:8px;
+           padding:8px 14px; cursor:pointer; font-size:14px; white-space:nowrap; }
+  button:hover { border-color:var(--acc); }
+  button.primary { background:#1f6feb; border-color:#1f6feb; }
+  button:disabled { opacity:.6; cursor:wait; }
+  select { background:#21262d; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px; max-width:190px; }
+  .spin-s { display:inline-block; width:13px; height:13px; border:2px solid #ffffff55; border-top-color:#fff;
+            border-radius:50%; animation:sp 0.8s linear infinite; vertical-align:-2px; margin-right:6px; }
+  /* 左侧工具 */
+  #tools { top:64px; left:10px; font-size:13px; display:flex; flex-direction:column; gap:6px; max-width:190px; }
+  #tools .grp { border-top:1px solid var(--line); margin-top:4px; padding-top:6px; }
+  #tools label { display:flex; gap:6px; align-items:center; cursor:pointer; color:var(--dim); }
+  #tools label:hover { color:var(--fg); }
+  #tools input[type=checkbox] { accent-color:var(--acc); }
+  #tools .row { display:flex; gap:6px; align-items:center; color:var(--dim); }
+  #tools select { padding:3px 6px; font-size:12px; flex:1; }
+  #tools button { padding:5px 8px; font-size:12px; flex:1; }
+  /* 右侧 */
+  #side { position:fixed; top:10px; right:10px; width:330px; max-height:calc(100vh - 20px);
+          overflow-y:auto; display:flex; flex-direction:column; gap:10px; z-index:6; }
+  .card { background:var(--panel); backdrop-filter:blur(8px); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .card h3 { font-size:13px; color:var(--dim); margin-bottom:6px; font-weight:600; }
+  #targets .chip { display:flex; align-items:center; gap:8px; padding:7px 9px; border:1px solid var(--line);
+                   border-radius:8px; margin-bottom:6px; font-size:13px; }
+  .chip .dot { width:10px; height:10px; border-radius:50%; flex:none; }
+  .chip .st { margin-left:auto; font-size:12px; color:var(--dim); white-space:nowrap; }
+  .chip.done .st { color:var(--ok); }
+  .chip.going { border-color:var(--acc); box-shadow:0 0 6px #58a6ff55; }
+  #vlmraw { font-size:12px; color:var(--dim); white-space:pre-wrap; max-height:170px; overflow-y:auto; }
+  #instinfo table { font-size:12px; border-collapse:collapse; width:100%; }
+  #instinfo td { padding:2px 4px; vertical-align:top; }
+  #instinfo td:first-child { color:var(--dim); white-space:nowrap; }
+  details.card summary { font-size:13px; color:var(--dim); cursor:pointer; font-weight:600; }
+  details.card div { font-size:12px; color:var(--dim); margin-top:6px; }
+  /* 状态条 */
+  #status { bottom:12px; left:50%; transform:translateX(-50%); font-size:14px; display:flex; gap:10px;
+            align-items:center; padding:10px 18px; }
+  #status .led { width:10px; height:10px; border-radius:50%; background:var(--dim); flex:none; }
+  #status.busy .led { background:var(--warn); animation:blink 1s infinite; }
+  #status.nav .led { background:var(--acc); animation:blink .7s infinite; }
+  #status.ok .led { background:var(--ok); }
+  @keyframes blink { 50% { opacity:.3; } }
+  /* 小地图 */
+  #bev { bottom:12px; left:10px; padding:8px; }
+  #bev canvas { display:block; border-radius:6px; }
+  #bev .cap { font-size:11px; color:var(--dim); margin-top:4px; text-align:center; }
+  #loading { position:fixed; inset:0; background:#0d1117; display:flex; flex-direction:column; gap:14px;
+             align-items:center; justify-content:center; z-index:99; font-size:15px; color:var(--dim); }
+  .spin { width:30px; height:30px; border:3px solid var(--line); border-top-color:var(--acc);
+          border-radius:50%; animation:sp 1s linear infinite; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+  #loadbar { width:280px; height:6px; background:var(--line); border-radius:3px; overflow:hidden; }
+  #loadbar div { height:100%; width:0%; background:var(--acc); transition:width .2s; }
+  #toast { position:fixed; top:64px; left:50%; transform:translateX(-50%); background:#1f6feb; color:#fff;
+           padding:9px 20px; border-radius:8px; font-size:14px; opacity:0; transition:opacity .3s; pointer-events:none; z-index:50; }
+</style>
+</head>
+<body>
+<div id="loading"><div class="spin"></div><div id="loadmsg">加载地图数据…</div><div id="loadbar"><div></div></div></div>
+<canvas id="c3d"></canvas>
+
+<div id="top" class="panel">
+  <h1>Super<span>Map</span> 导航</h1>
+  <input id="instr" placeholder="下指令(中/英)，如：带我去晟和新能源公司 / 去冰箱旁边的桌子" />
+  <button id="go" class="primary">导航</button>
+  <select id="examples">
+    <option value="">示例指令…</option>
+    <option>带我去晟和新能源公司</option>
+    <option>带我去翰德人力集团</option>
+    <option>去 2807 房间门口</option>
+    <option>先去晟和新能源，再去翰德人力集团</option>
+    <option>去冰箱旁边的桌子</option>
+    <option>先去冰箱旁边的椅子，然后去最近的电视屏幕</option>
+    <option>带我去那个已经消失的显示器原来所在的位置</option>
+    <option>Go to Hande Human Resources</option>
+  </select>
+</div>
+
+<div id="tools" class="panel">
+  <label><input type="checkbox" id="lyBg" checked> 背景点云</label>
+  <label><input type="checkbox" id="lyCeil"> 天花板/高处点</label>
+  <label><input type="checkbox" id="lyInst" checked> 实例点云</label>
+  <label><input type="checkbox" id="lyBox" checked> 实例框</label>
+  <div class="row">标签 <select id="lblMode"><option value="key" selected>重点</option><option value="all">全部</option><option value="none">无</option></select></div>
+  <label><input type="checkbox" id="lyEdge"> 场景图边</label>
+  <label><input type="checkbox" id="lySign" checked> 文字标牌(OCR)</label>
+  <label><input type="checkbox" id="lyRegion" checked> 区域色块</label>
+  <label><input type="checkbox" id="lyRegionName" checked> 区域名称</label>
+  <label><input type="checkbox" id="lyPortal" checked> 连接出入口</label>
+  <label><input type="checkbox" id="lyTraj"> 建图轨迹</label>
+  <div class="grp"></div>
+  <div class="row">视角 <select id="viewMode"><option value="free" selected>自由</option><option value="chase">第三人称跟随</option><option value="fpv">第一人称</option></select></div>
+  <div class="row">速度 <select id="speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select></div>
+  <div class="row"><button id="btnView">⟲ 全景视角</button><button id="btnReset">⌂ 机器人复位</button></div>
+</div>
+
+<div id="side">
+  <div class="card" id="tgcard" style="display:none">
+    <h3>导航目标序列</h3><div id="targets"></div>
+  </div>
+  <div class="card" id="vlmcard" style="display:none">
+    <h3>VLM 场景图推理 (论文 IV-D)</h3><div id="vlmraw"></div>
+  </div>
+  <div class="card" id="instinfo" style="display:none">
+    <h3>实例信息</h3><div id="instbody"></div>
+  </div>
+  <details class="card">
+    <summary>使用说明</summary>
+    <div>输入自然语言指令（支持中英文、多段"先去A再去B"、以及"去已消失物体原位置"的时序记忆查询）。
+    流程：VLM 在序列化 4D 场景图上接地 → 目标实例质心生成路点 → 占据栅格 A* 规划 → 机器人动画执行。
+    灰色物体为已消失实例（4D 记忆）。鼠标悬停实例框会高亮，点击查看其时空信息并可一键导航。</div>
+  </details>
+</div>
+
+<div id="status" class="panel"><div class="led"></div><span id="stmsg">就绪 — 机器人位于建图终点</span></div>
+<div id="bev" class="panel"><canvas id="bevc"></canvas><div class="cap">BEV 占据栅格 / 规划路径</div></div>
+<div id="toast"></div>
+
+<script src="/web/three.min.js"></script>
+<script src="/web/OrbitControls.js"></script>
+<script>
+'use strict';
+const PALETTE = [[230,25,75],[60,180,75],[255,225,25],[0,130,200],[245,130,48],[145,30,180],[70,240,240],[240,50,230],[210,245,60],[250,190,212],[0,128,128],[220,190,255],[170,110,40],[255,250,200],[128,0,0],[170,255,195],[128,128,0],[255,215,180],[0,0,128],[128,128,128]];
+const pcol = id => PALETTE[id % PALETTE.length];
+const CEIL_H = 1.9;             // 相对地面高度阈值: 以上视为天花板/高处
+const KEY_LABEL_SKIP = new Set(['door', 'person']);  // "重点"模式隐藏的高频类
+
+let scene, camera, renderer, controls, robot;
+let instances = {}, graphEdges = [], robotJson, occMeta, occGrid;
+let trajPts = [], mapCenter = new THREE.Vector3(), mapSize = 20;
+let boxMeshes = [], labelSprites = [], edgeLines, trajLine;
+let bgLow, bgHigh, instPts, pathGroup, signGroup, regionGroup, regionLabelGroup, portalGroup;
+let regionsData = null;
+let regionBorders = {};      // rid -> {normal, hi} 边框粗管 (常态/高亮)
+let hoveredRegion = null;
+let instDesc = {};           // 实例 id -> {crop, desc, region} 观测图+Qwen描述
+let navState = { running: false };
+let hovered = null;
+let viewMode = 'free';                 // free | chase | fpv
+let camLook = new THREE.Vector3();     // 平滑的相机注视点 (chase/fpv)
+
+const $ = s => document.querySelector(s);
+const dispName = t => (t.label === 'sign' && t.text) ? `🪧 ${t.text}` : t.name;
+const setStatus = (cls, msg) => { $('#status').className = 'panel ' + cls; $('#stmsg').textContent = msg; };
+const toast = m => { const t = $('#toast'); t.textContent = m; t.style.opacity = 1; setTimeout(() => t.style.opacity = 0, 3000); };
+
+// ---------- 数据加载(带进度) ----------
+let loadedBytes = 0, totalBytes = 21500000;
+async function fetchBin(url, Type) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url);
+  const reader = r.body.getReader(), chunks = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); loadedBytes += value.length;
+    $('#loadbar div').style.width = Math.min(100, loadedBytes / totalBytes * 100) + '%';
+    $('#loadmsg').textContent = `加载地图数据… ${(loadedBytes / 1048576).toFixed(1)} MB`;
+  }
+  const buf = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+  return new Type(buf.buffer);
+}
+async function fetchJson(url) { const r = await fetch(url); if (!r.ok) throw new Error(url); return r.json(); }
+
+function groundZ(x, y) {
+  let best = 1e9, bz = -1.15;
+  for (let i = 0; i < trajPts.length; i++) {
+    const dx = trajPts[i][0] - x, dy = trajPts[i][1] - y;
+    const d = dx * dx + dy * dy;
+    if (d < best) { best = d; bz = trajPts[i][2] - 1.15; }
+  }
+  return bz;
+}
+
+async function init() {
+  renderer = new THREE.WebGLRenderer({ canvas: $('#c3d'), antialias: true });
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0d1117);
+  camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.05, 400);
+  camera.up.set(0, 0, 1);
+  controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI * 0.495;
+  scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+  const dl = new THREE.DirectionalLight(0xffffff, 0.5); dl.position.set(1, 1, 3); scene.add(dl);
+
+  const [bgXyz, bgRgb, bgRelh, instJson, graphJson, robJson, occJson] = await Promise.all([
+    fetchBin('/navmap/bg_xyz.bin', Float32Array), fetchBin('/navmap/bg_rgb.bin', Uint8Array),
+    fetchBin('/navmap/bg_relh.bin', Uint8Array),
+    fetchJson('/navmap/instances.json'), fetchJson('/navmap/graph.json'),
+    fetchJson('/navmap/robot.json'), fetchJson('/navmap/occupancy.json')]);
+  robotJson = robJson; occMeta = occJson;
+  occGrid = await fetchBin('/navmap/grid_raw.bin', Uint8Array);
+  trajPts = robJson.traj;
+  instJson.forEach(r => instances[r.id] = r);
+  graphEdges = graphJson;
+  let signJson = [];
+  try { signJson = await fetchJson('/navmap/signs.json'); } catch (e) { console.warn('no signs'); }
+  signJson.forEach(s => instances[s.id] = s);
+  try { regionsData = await fetchJson('/navmap/regions.json'); } catch (e) { console.warn('no regions'); }
+  try { instDesc = await fetchJson('/navmap/inst_desc.json'); } catch (e) { instDesc = {}; }
+
+  // 背景点云: 按相对地面高度分层 (室内 / 天花板+高处)
+  $('#loadmsg').textContent = '构建场景…';
+  {
+    const n = bgXyz.length / 3;
+    const thr = Math.round((CEIL_H + 1.0) / 0.02);   // rel_h 量化阈值
+    const idxLow = [], idxHigh = [];
+    for (let i = 0; i < n; i++) (bgRelh[i] <= thr ? idxLow : idxHigh).push(i);
+    const mk = idxs => {
+      const p = new Float32Array(idxs.length * 3), c = new Float32Array(idxs.length * 3);
+      for (let k = 0; k < idxs.length; k++) {
+        const i = idxs[k];
+        p[3*k] = bgXyz[3*i]; p[3*k+1] = bgXyz[3*i+1]; p[3*k+2] = bgXyz[3*i+2];
+        c[3*k] = bgRgb[3*i]/255; c[3*k+1] = bgRgb[3*i+1]/255; c[3*k+2] = bgRgb[3*i+2]/255;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      return new THREE.Points(g, new THREE.PointsMaterial({ size: 0.035, vertexColors: true }));
+    };
+    bgLow = mk(idxLow); scene.add(bgLow);
+    bgHigh = mk(idxHigh); bgHigh.visible = false; scene.add(bgHigh);
+    // 地图范围 (供全景视角)
+    const bb = new THREE.Box3().setFromBufferAttribute(bgLow.geometry.getAttribute('position'));
+    bb.getCenter(mapCenter);
+    mapSize = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y);
+  }
+  // 实例点云
+  try {
+    const [ix, ii] = await Promise.all([fetchBin('/navmap/inst_xyz.bin', Float32Array), fetchBin('/navmap/inst_id.bin', Uint16Array)]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(ix, 3));
+    const col = new Float32Array(ii.length * 3);
+    for (let i = 0; i < ii.length; i++) {
+      const inst = instances[ii[i]];
+      const c = (inst && inst.status !== 'active') ? [150, 150, 150] : pcol(ii[i]);
+      col[3 * i] = c[0] / 255; col[3 * i + 1] = c[1] / 255; col[3 * i + 2] = c[2] / 255;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    instPts = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.05, vertexColors: true }));
+    scene.add(instPts);
+  } catch (e) { console.warn('inst points missing', e); }
+
+  // 实例框 + 标签 + 拾取体
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  for (const r of Object.values(instances)) {
+    if (!r.bbox || r.label === 'sign') continue;   // 标牌由下方金色 marker 单独渲染
+    const [lo, hi] = r.bbox;
+    const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]].map(v => Math.max(v, 0.06));
+    const cen = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+    const active = r.status === 'active';
+    const c = active ? pcol(r.id) : [150, 150, 150];
+    const mat = new THREE.LineBasicMaterial({ color: new THREE.Color(c[0]/255, c[1]/255, c[2]/255), transparent: true, opacity: active ? 0.9 : 0.45 });
+    const line = new THREE.LineSegments(new THREE.EdgesGeometry(unitBox), mat);
+    line.position.set(...cen); line.scale.set(...size);
+    scene.add(line);
+    const pick = new THREE.Mesh(unitBox, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+    pick.position.set(...cen); pick.scale.set(...size);
+    pick.userData = { inst: r, line, baseOpacity: active ? 0.9 : 0.45 };
+    scene.add(pick); boxMeshes.push(pick);
+    const spr = makeLabel(r.name, c, active);
+    spr.position.set(cen[0], cen[1], hi[2] + 0.18);
+    spr.userData = { label: r.label };
+    scene.add(spr); labelSprites.push(spr);
+  }
+  applyLabelMode('key');
+
+  // 文字标牌 (OCR 门牌/公司名) — 金色标记 + 文字标签, 可点击/导航
+  signGroup = new THREE.Group(); scene.add(signGroup);
+  const signGeo = new THREE.OctahedronGeometry(0.17);
+  for (const s of signJson) {
+    const c = s.centroid;
+    const icon = new THREE.Mesh(signGeo, new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.95 }));
+    icon.position.set(c[0], c[1], c[2]);
+    signGroup.add(icon);
+    const stem = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(c[0], c[1], groundZ(c[0], c[1])), new THREE.Vector3(c[0], c[1], c[2])]),
+      new THREE.LineBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.4 }));
+    signGroup.add(stem);
+    const spr = makeLabel(s.text, [255, 190, 30], true);
+    spr.position.set(c[0], c[1], c[2] + 0.28);
+    spr.userData = { sign: true };
+    signGroup.add(spr);
+    const pick = new THREE.Mesh(unitBox, new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0, depthWrite: false }));
+    pick.position.set(c[0], c[1], c[2]); pick.scale.set(0.5, 0.5, 0.5);
+    pick.userData = { inst: s, line: icon, baseOpacity: 0.95 };
+    scene.add(pick); boxMeshes.push(pick);
+  }
+  if (regionsData) renderRegions();
+
+  // 场景图边
+  {
+    const pos = [], colr = [];
+    for (const [a, p, b] of graphEdges) {
+      const ia = instances[a], ib = instances[b];
+      if (!ia || !ib) continue;
+      const c = p === 'on' ? [255, 140, 0] : [0, 200, 120];
+      pos.push(...ia.centroid, ...ib.centroid);
+      colr.push(...c.map(v => v / 255), ...c.map(v => v / 255));
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+    edgeLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75 }));
+    edgeLines.visible = false;   // 默认关 (区域色块为重点, 避免叠加杂乱)
+    scene.add(edgeLines);
+  }
+  // 建图轨迹
+  {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(trajPts.flat(), 3));
+    trajLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x2f81f7, transparent: true, opacity: 0.6 }));
+    trajLine.visible = false;
+    scene.add(trajLine);
+  }
+  robot = makeRobot();
+  const ep = robotJson.end_pos;
+  robot.position.set(ep[0], ep[1], groundZ(ep[0], ep[1]));
+  scene.add(robot);
+  pathGroup = new THREE.Group(); scene.add(pathGroup);
+
+  fitView();
+  drawBev();
+  bindUI();
+  $('#loading').style.display = 'none';
+  setStatus('', '就绪 — 机器人位于建图终点（橙点），输入指令开始导航');
+  animate();
+}
+
+function fitView() {
+  // 俯视全景: 相机在地图中心上方偏南, 覆盖整个范围
+  const d = mapSize * 0.72;
+  camera.position.set(mapCenter.x, mapCenter.y - d * 0.55, d);
+  controls.target.set(mapCenter.x, mapCenter.y, 0);
+  controls.update();
+}
+
+function makeLabel(text, c, active) {
+  const cv = document.createElement('canvas');
+  const m = cv.getContext('2d');
+  m.font = '600 26px Segoe UI, sans-serif';
+  const w = Math.ceil(m.measureText(text).width) + 20;
+  cv.width = w; cv.height = 40;
+  const x = cv.getContext('2d');
+  x.font = '600 26px Segoe UI, sans-serif';
+  x.fillStyle = active ? `rgba(${c[0]},${c[1]},${c[2]},.85)` : 'rgba(110,110,110,.7)';
+  x.beginPath(); x.roundRect ? x.roundRect(0, 0, w, 40, 9) : x.rect(0, 0, w, 40); x.fill();
+  x.fillStyle = '#fff'; x.fillText(text, 10, 29);
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false, transparent: true, opacity: .92 }));
+  spr.scale.set(w / 130, 40 / 130, 1);
+  spr.renderOrder = 5;
+  return spr;
+}
+
+function applyLabelMode(mode) {
+  labelSprites.forEach(s => {
+    s.visible = mode === 'all' || (mode === 'key' && !KEY_LABEL_SKIP.has(s.userData.label));
+  });
+}
+
+// ---------------- 区域可视化 (区别于实例框: 地面半透明色块 + 大号中文区域名) ----------------
+function makeRegionLabel(text, color, big = true) {
+  const fs = big ? 46 : 32;
+  const cv = document.createElement('canvas');
+  let ctx = cv.getContext('2d');
+  ctx.font = `700 ${fs}px "Microsoft YaHei","PingFang SC",sans-serif`;
+  const w = Math.ceil(ctx.measureText(text).width) + 44, h = fs + 26;
+  cv.width = w; cv.height = h;
+  ctx = cv.getContext('2d');
+  ctx.font = `700 ${fs}px "Microsoft YaHei","PingFang SC",sans-serif`;
+  ctx.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},0.93)`;
+  if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(0, 0, w, h, 15); ctx.fill(); } else ctx.fillRect(0, 0, w, h);
+  ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  if (ctx.roundRect) ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, 22, h / 2 + 2);
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false, transparent: true }));
+  spr.scale.set(w / 78, h / 78, 1);
+  spr.renderOrder = 12;
+  return spr;
+}
+
+// 沿 bbox 矩形画闭合粗管边框 (比 1px 线突出, radius 可调)
+function makeRectTube(corners4, radius, color, opacity = 1) {
+  const curve = new THREE.CatmullRomCurve3(corners4, true, 'catmullrom', 0);
+  const geo = new THREE.TubeGeometry(curve, 96, radius, 8, true);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }));
+  m.renderOrder = 8;
+  return m;
+}
+
+function highlightRegion(rid) {
+  if (hoveredRegion === rid) return;
+  hoveredRegion = rid;
+  for (const id in regionBorders) regionBorders[id].hi.visible = (+id === rid);
+  regionLabelGroup.children.forEach(s => {
+    const on = s.userData.region && s.userData.region.id === rid;
+    s.scale.copy(s.userData.baseScale).multiplyScalar(on ? 1.22 : 1);
+  });
+}
+
+function pickRegionLabel(ev) {
+  if (!regionLabelGroup || !regionLabelGroup.visible) return null;
+  const mou = new THREE.Vector2(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
+  const ray = new THREE.Raycaster(); ray.setFromCamera(mou, camera);
+  const hit = ray.intersectObjects(regionLabelGroup.children, false)[0];
+  return hit ? hit.object.userData.region : null;
+}
+
+function renderRegions() {
+  regionGroup = new THREE.Group(); scene.add(regionGroup);
+  regionBorders = {}; hoveredRegion = null;
+  regionLabelGroup = new THREE.Group(); scene.add(regionLabelGroup);
+  portalGroup = new THREE.Group(); scene.add(portalGroup);
+  const voxel = 0.18;
+  const planeGeo = new THREE.PlaneGeometry(voxel * 1.1, voxel * 1.1);
+  for (const r of regionsData.regions) {
+    const col = new THREE.Color(r.color[0] / 255, r.color[1] / 255, r.color[2] / 255);
+    // 地面半透明色块 (每 cell 一个朝上平面, InstancedMesh)
+    const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.30, depthWrite: false });
+    const mesh = new THREE.InstancedMesh(planeGeo, mat, r.cells.length);
+    const dummy = new THREE.Object3D();
+    r.cells.forEach((c, i) => {
+      dummy.position.set(c[0], c[1], groundZ(c[0], c[1]) + 0.03);
+      dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.userData = { region: r };
+    regionGroup.add(mesh);
+    // 区域边界: 粗管 (常态, 比细线突出) + 更粗白色高亮管 (悬停标签时显示)
+    const [lo, hi] = r.bbox;
+    const zc = groundZ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2) + 0.08;
+    const corners = [new THREE.Vector3(lo[0], lo[1], zc), new THREE.Vector3(hi[0], lo[1], zc),
+                     new THREE.Vector3(hi[0], hi[1], zc), new THREE.Vector3(lo[0], hi[1], zc)];
+    const normal = makeRectTube(corners, 0.06, col, 0.95);
+    const hiTube = makeRectTube(corners, 0.15, new THREE.Color(1, 1, 1), 1.0);
+    hiTube.visible = false;
+    regionGroup.add(normal); regionGroup.add(hiTube);
+    regionBorders[r.id] = { normal, hi: hiTube };
+    // 区域名大标签 (区域中心上方, 显眼)
+    const cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2;
+    const lbl = makeRegionLabel(r.name, r.color);
+    lbl.position.set(cx, cy, groundZ(cx, cy) + 2.6);
+    lbl.userData = { region: r, baseScale: lbl.scale.clone() };
+    regionLabelGroup.add(lbl);
+  }
+  // 连接出入口 (门/电梯): 黄色发光环 + 标签, 区别于普通实例
+  for (const c of regionsData.connections) {
+    const p = c.portal_xy, z = groundZ(p[0], p[1]);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.07, 10, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffd400 }));
+    ring.position.set(p[0], p[1], z + 0.6); ring.rotation.x = Math.PI / 2;
+    portalGroup.add(ring);
+    const lbl = makeRegionLabel('🚪 ' + c.portal_label, [255, 200, 0], false);
+    lbl.position.set(p[0], p[1], z + 1.5);
+    portalGroup.add(lbl);
+  }
+}
+
+function pickRegion(ev) {
+  if (!regionsData || !regionGroup || !regionGroup.visible) return null;
+  const mou = new THREE.Vector2(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
+  const ray = new THREE.Raycaster(); ray.setFromCamera(mou, camera);
+  const pt = new THREE.Vector3();
+  if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0.3), pt)) return null;
+  // 命中的最小区域 (小区域优先, 避免大区域盖住内部小区域)
+  let best = null, ba = 1e9;
+  for (const r of regionsData.regions) {
+    const [lo, hi] = r.bbox;
+    if (pt.x >= lo[0] && pt.x <= hi[0] && pt.y >= lo[1] && pt.y <= hi[1] && r.area_m2 < ba) {
+      best = r; ba = r.area_m2;
+    }
+  }
+  return best;
+}
+
+function showRegionInfo(r) {
+  $('#instinfo').style.display = '';
+  const mem = r.members.length
+    ? r.members.map(m => `${m.label}<span style="color:var(--dim)">(${m.pos_in_region})</span>`).join('、') : '无';
+  $('#instbody').innerHTML = `<table>
+    <tr><td>区域</td><td><b style="color:rgb(${r.color.join(',')});font-size:14px">${r.name}</b></td></tr>
+    <tr><td>类型</td><td>${r.type_zh || r.kind} · ${r.shape}</td></tr>
+    <tr><td>空间大小</td><td>${r.size_m[0]}×${r.size_m[1]} m　(${r.area_m2} ㎡)</td></tr>
+    <tr><td>布局描述</td><td>${r.summary}</td></tr>
+    <tr><td>含实例</td><td>${mem}</td></tr></table>`;
+}
+
+function makeRobot() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.5, 24), new THREE.MeshStandardMaterial({ color: 0x58a6ff, emissive: 0x1f6feb, emissiveIntensity: 0.5 }));
+  body.rotation.x = Math.PI / 2; body.position.z = 0.25; g.add(body);
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 20), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x58a6ff, emissiveIntensity: .8 }));
+  head.rotation.x = Math.PI / 2; head.position.set(0, 0.28, 0.55); g.add(head);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.03, 8, 40), new THREE.MeshBasicMaterial({ color: 0xf0883e }));
+  ring.position.z = 0.03; g.add(ring);
+  g.userData.bodyParts = [body, head];  // 第一人称时隐藏(否则挡住视线), 地面光圈保留
+  return g;
+}
+
+// 机器人当前朝向单位向量 (局部 +y 经 rotation.z 旋转到世界)
+function robotForward() {
+  const rz = robot.rotation.z;
+  return new THREE.Vector3(-Math.sin(rz), Math.cos(rz), 0);
+}
+
+function setViewMode(m) {
+  const prev = viewMode;
+  viewMode = m;
+  const sel = $('#viewMode'); if (sel.value !== m) sel.value = m;
+  controls.enabled = (m === 'free');           // chase/fpv 由脚本驱动相机
+  robot.userData.bodyParts.forEach(p => p.visible = (m !== 'fpv'));
+  // 第一人称: 近处大标签会糊满视野, 隐藏之保持驾驶视野干净
+  applyLabelMode(m === 'fpv' ? 'none' : $('#lblMode').value);
+  if (m !== 'free') { camLook.copy(robot.position); }
+  else if (prev !== 'free') { controls.target.copy(robot.position); controls.update(); }
+}
+
+// ---------------- BEV ----------------
+let bevScale = 1, bevPath = [], bevGoals = [];
+function drawBev() {
+  const cv = $('#bevc'), W = occMeta.W, H = occMeta.H;
+  const maxw = 250;
+  bevScale = maxw / W;
+  cv.width = maxw; cv.height = Math.round(H * bevScale);
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const v = occGrid[i];
+    const [r, g, b] = v === 1 ? [201, 209, 217] : v === 0 ? [22, 27, 34] : [58, 64, 72];
+    img.data[4 * i] = r; img.data[4 * i + 1] = g; img.data[4 * i + 2] = b; img.data[4 * i + 3] = 255;
+  }
+  const off = document.createElement('canvas'); off.width = W; off.height = H;
+  off.getContext('2d').putImageData(img, 0, 0);
+  ctx.save();
+  ctx.scale(bevScale, -bevScale); ctx.translate(0, -H);
+  ctx.drawImage(off, 0, 0);
+  ctx.restore();
+  if (bevPath.length) {
+    ctx.strokeStyle = '#58a6ff'; ctx.lineWidth = 2; ctx.beginPath();
+    bevPath.forEach((p, i) => { const [x, y] = w2bev(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+  }
+  bevGoals.forEach(g => { const [x, y] = w2bev(g); ctx.fillStyle = '#3fb950'; ctx.beginPath(); ctx.arc(x, y, 4, 0, 7); ctx.fill(); });
+  if (robot) { const [x, y] = w2bev([robot.position.x, robot.position.y]); ctx.fillStyle = '#f0883e'; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fill(); }
+}
+function w2bev(p) {
+  const gx = (p[0] - occMeta.origin[0]) / occMeta.res;
+  const gy = (p[1] - occMeta.origin[1]) / occMeta.res;
+  return [gx * bevScale, (occMeta.H - gy) * bevScale];
+}
+
+// ---------------- 导航 ----------------
+async function runNavigation() {
+  const instr = $('#instr').value.trim();
+  if (!instr || navState.running) return;
+  navState.running = true;
+  pathGroup.clear(); bevGoals = [];   // 新导航: 抹掉上一次残留的路线
+  const go = $('#go');
+  go.disabled = true; go.innerHTML = '<span class="spin-s"></span>接地中';
+  $('#tgcard').style.display = 'none'; $('#vlmcard').style.display = 'none';
+  setStatus('busy', 'VLM 正在 4D 场景图上接地推理…（约 3~15 秒）');
+  try {
+    const g = await fetch('/api/ground', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instruction: instr }) }).then(r => r.json());
+    if (g.error) throw new Error(g.error);
+    $('#vlmcard').style.display = ''; $('#vlmraw').textContent = g.raw.trim();
+    if (!g.targets.length) { setStatus('', 'VLM 未能接地到任何实例，请换个说法'); toast('未找到目标实例'); return; }
+    $('#tgcard').style.display = '';
+    $('#targets').innerHTML = g.targets.map((t, i) =>
+      `<div class="chip" id="chip${i}"><div class="dot" style="background:rgb(${(t.label === 'sign' ? [255,190,30] : t.status === 'active' ? pcol(t.id) : [150,150,150]).join(',')})"></div>
+       <b>${i + 1}. ${dispName(t)}</b><span style="color:var(--dim)">${t.status === 'active' ? '' : '(已消失·最后位置)'}</span><span class="st">待执行</span></div>`).join('');
+    go.innerHTML = '<span class="spin-s"></span>导航中';
+    setStatus('busy', 'A* 全局规划中…');
+    const start = [robot.position.x, robot.position.y];
+    const plan = await fetch('/api/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start, targets: g.targets.map(t => t.id) }) }).then(r => r.json());
+    for (let i = 0; i < plan.legs.length; i++) {
+      const leg = plan.legs[i], chip = $('#chip' + i);
+      chip.classList.add('going');
+      chip.querySelector('.st').textContent = leg.ok ? '导航中…' : ('失败: ' + leg.reason);
+      if (!leg.ok) { chip.classList.remove('going'); toast(`目标 ${i + 1} 规划失败: ${leg.reason}`); continue; }
+      setStatus('nav', `执行第 ${i + 1}/${plan.legs.length} 段 → ${leg.name}（${leg.length} m）`);
+      await animateLeg(leg, g.targets[i]);
+      chip.classList.remove('going'); chip.classList.add('done');
+      chip.querySelector('.st').textContent = '✓ 到达';
+      const t = g.targets[i];
+      if (t.status !== 'active') toast(`已到达 ${t.name} 的最后已知位置（该物体已消失）`);
+    }
+    setStatus('ok', '导航完成 — 可继续输入下一条指令');
+  } catch (e) {
+    console.error(e);
+    setStatus('', '出错: ' + e.message);
+    toast('导航失败: ' + e.message);
+  } finally {
+    navState.running = false; go.disabled = false; go.textContent = '导航';
+  }
+}
+
+function animateLeg(leg, target) {
+  return new Promise(res => {
+    const pts3 = leg.path.map(p => new THREE.Vector3(p[0], p[1], groundZ(p[0], p[1]) + 0.06));
+    const curve = new THREE.CatmullRomCurve3(pts3, false, 'catmullrom', 0.1);
+    const segN = Math.max(24, pts3.length * 4);
+    // 正在导航的段: 发光路线 = 亮芯 + 加色混合光晕 (step 中脉冲呼吸)
+    const core = new THREE.Mesh(new THREE.TubeGeometry(curve, segN, 0.05, 8, false),
+      new THREE.MeshBasicMaterial({ color: 0x9ecbff, transparent: true, opacity: 0.95 }));
+    const halo = new THREE.Mesh(new THREE.TubeGeometry(curve, segN, 0.14, 8, false),
+      new THREE.MeshBasicMaterial({ color: 0x58a6ff, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending }));
+    pathGroup.add(halo); pathGroup.add(core);
+    const wipe = () => [core, halo].forEach(m => { pathGroup.remove(m); m.geometry.dispose(); m.material.dispose(); });
+    bevPath = leg.path; bevGoals.push(leg.goal_xy); drawBev();
+    const tb = boxMeshes.find(b => b.userData.inst.id === target.id);
+    let hl = null;
+    if (tb) {
+      hl = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x3fb950, transparent: true, opacity: 0.25 }));
+      hl.position.copy(tb.position); hl.scale.copy(tb.scale).multiplyScalar(1.08);
+      scene.add(hl);
+    }
+    const L = curve.getLength();
+    let elapsed = 0, last = performance.now();
+    (function step() {
+      const now = performance.now();
+      elapsed += (now - last) * parseFloat($('#speed').value); last = now;
+      const u = Math.min(1, elapsed / 1000 * 1.2 / L);
+      const p = curve.getPointAt(u);
+      robot.position.copy(p);
+      if (u < 0.999) {
+        const p2 = curve.getPointAt(Math.min(1, u + 0.01));
+        robot.rotation.z = Math.atan2(p2.y - p.y, p2.x - p.x) - Math.PI / 2;
+      }
+      const glow = 0.5 + 0.5 * Math.sin(now / 200);   // 发光呼吸
+      halo.material.opacity = 0.2 + 0.25 * glow;
+      core.material.opacity = 0.8 + 0.2 * glow;
+      if (hl) hl.material.opacity = 0.18 + 0.14 * Math.sin(now / 180);
+      drawBev();
+      if (u >= 1) setTimeout(() => { if (hl) scene.remove(hl); wipe(); res(); }, 450);  // 到段末: 抹掉走过的这段
+      else if (document.hidden) setTimeout(step, 250);  // 后台标签页 rAF 停摆时兜底推进
+      else requestAnimationFrame(step);
+    })();
+  });
+}
+
+function resetRobot() {
+  if (navState.running) return;
+  const ep = robotJson.end_pos;
+  robot.position.set(ep[0], ep[1], groundZ(ep[0], ep[1]));
+  robot.rotation.z = 0;
+  pathGroup.clear();
+  bevPath = []; bevGoals = [];
+  $('#tgcard').style.display = 'none';
+  drawBev();
+  setStatus('', '机器人已复位到建图终点');
+}
+
+// ---------------- 交互 ----------------
+function bindUI() {
+  $('#go').onclick = runNavigation;
+  $('#instr').addEventListener('keydown', e => { if (e.key === 'Enter') runNavigation(); });
+  $('#examples').onchange = e => { if (e.target.value) { $('#instr').value = e.target.value; e.target.selectedIndex = 0; } };
+  $('#lyBg').onchange = e => bgLow.visible = e.target.checked;
+  $('#lyCeil').onchange = e => bgHigh.visible = e.target.checked;
+  $('#lyInst').onchange = e => { if (instPts) instPts.visible = e.target.checked; };
+  $('#lyBox').onchange = e => boxMeshes.forEach(b => { if (b.userData.inst.label !== 'sign') b.userData.line.visible = e.target.checked; });
+  $('#lblMode').onchange = e => applyLabelMode(e.target.value);
+  $('#lyEdge').onchange = e => edgeLines.visible = e.target.checked;
+  $('#lySign').onchange = e => signGroup.visible = e.target.checked;
+  $('#lyRegion').onchange = e => { if (regionGroup) regionGroup.visible = e.target.checked; };
+  $('#lyRegionName').onchange = e => { if (regionLabelGroup) regionLabelGroup.visible = e.target.checked; };
+  $('#lyPortal').onchange = e => { if (portalGroup) portalGroup.visible = e.target.checked; };
+  $('#lyTraj').onchange = e => trajLine.visible = e.target.checked;
+  $('#viewMode').onchange = e => setViewMode(e.target.value);
+  $('#btnView').onclick = () => { setViewMode('free'); fitView(); };
+  $('#btnReset').onclick = resetRobot;
+
+  const ray = new THREE.Raycaster(), mou = new THREE.Vector2();
+  const pickAt = (ev) => {
+    mou.x = ev.clientX / innerWidth * 2 - 1; mou.y = -(ev.clientY / innerHeight) * 2 + 1;
+    ray.setFromCamera(mou, camera);
+    const hit = ray.intersectObjects(boxMeshes, false)[0];
+    return hit ? hit.object : null;
+  };
+  // hover 高亮
+  const clearHover = () => {
+    if (hovered) { hovered.userData.line.material.opacity = hovered.userData.baseOpacity; hovered.material.opacity = 0; hovered = null; }
+  };
+  renderer.domElement.addEventListener('mousemove', ev => {
+    // 优先检测区域标签 (明确意图) → 高亮该区域边框, 加粗白框 + 标签放大
+    const reg = pickRegionLabel(ev);
+    if (reg) {
+      highlightRegion(reg.id); clearHover();
+      renderer.domElement.style.cursor = 'pointer';
+      return;
+    }
+    highlightRegion(null);
+    const obj = pickAt(ev);
+    if (hovered && hovered !== obj) {
+      hovered.userData.line.material.opacity = hovered.userData.baseOpacity;
+      hovered.material.opacity = 0;
+    }
+    hovered = obj;
+    if (obj) { obj.userData.line.material.opacity = 1.0; obj.material.opacity = 0.12; }
+    renderer.domElement.style.cursor = obj ? 'pointer' : 'default';
+  });
+  renderer.domElement.addEventListener('click', ev => {
+    const obj = pickAt(ev);
+    if (!obj) {
+      const reg = pickRegion(ev);
+      if (reg) showRegionInfo(reg); else $('#instinfo').style.display = 'none';
+      return;
+    }
+    const r = obj.userData.inst;
+    $('#instinfo').style.display = '';
+    if (r.label === 'sign') {
+      const sc = r.crop ? `<img src="/navmap/${r.crop}?t=${Date.now()}" style="width:100%;border-radius:8px;margin-bottom:8px;display:block" onerror="this.style.display='none'">` : '';
+      $('#instbody').innerHTML = sc + `<table>
+        <tr><td>文字标牌</td><td><b style="color:#ffbe1e;font-size:14px">${r.text}</b></td></tr>
+        <tr><td>类型</td><td>OCR 门牌/公司名</td></tr>
+        <tr><td>识别置信</td><td>${(r.conf * 100).toFixed(0)}% · ${r.n_obs} 帧观测</td></tr>
+        <tr><td>3D 位置</td><td>(${r.centroid.map(v => v.toFixed(2)).join(', ')})</td></tr>
+        <tr><td>首见时刻</td><td>t = ${r.first_t}s</td></tr></table>
+        <button style="margin-top:6px;width:100%" onclick="navToInstance(${r.id})">🧭 导航到「${r.text}」</button>`;
+    } else {
+      const d = instDesc[r.id];
+      const crop = d ? `<img src="/navmap/${d.crop}?t=${Date.now()}" style="width:100%;border-radius:8px;margin-bottom:8px;display:block" onerror="this.style.display='none'">` : '';
+      const desc = (d && d.desc) ? `
+        <tr><td>物体</td><td>${d.desc.what}</td></tr>
+        <tr><td>所处空间</td><td style="color:#79c0ff">${d.region || d.desc.space}</td></tr>
+        <tr><td>空间位置</td><td>${d.desc.position}</td></tr>
+        <tr><td>周边关系</td><td>${d.desc.surroundings}</td></tr>` : '';
+      $('#instbody').innerHTML = crop + `<table>
+        <tr><td>实例</td><td><b>${r.name}</b> (${r.status === 'active' ? '<span style="color:var(--ok)">在场</span>' : '<span style="color:var(--err)">已消失</span>'})</td></tr>
+        <tr><td>类别后验</td><td>${r.label} · ${(r.conf * 100).toFixed(0)}%</td></tr>
+        <tr><td>质心</td><td>(${r.centroid.map(v => v.toFixed(2)).join(', ')})</td></tr>
+        ${desc}
+        <tr><td>出现区间</td><td>t = ${r.first_t}s → ${r.last_t}s</td></tr>
+        <tr><td>时间事件</td><td>${r.events.map(e => `${e[1]} @${e[0]}s`).join('<br>')}</td></tr></table>
+        <button style="margin-top:6px;width:100%" onclick="navToInstance(${r.id})">🧭 导航到此实例</button>`;
+    }
+  });
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+}
+
+async function navToInstance(id) {
+  if (navState.running) return;
+  const r = instances[id];
+  $('#instr').value = `去 ${r.label === 'sign' ? r.text : r.name}`;
+  navState.running = true;
+  const go = $('#go'); go.disabled = true; go.innerHTML = '<span class="spin-s"></span>导航中';
+  $('#tgcard').style.display = '';
+  $('#targets').innerHTML = `<div class="chip" id="chip0"><div class="dot" style="background:rgb(${(r.label==='sign'?[255,190,30]:r.status==='active'?pcol(id):[150,150,150]).join(',')})"></div><b>1. ${dispName(r)}</b><span class="st">待执行</span></div>`;
+  try {
+    setStatus('busy', 'A* 全局规划中…');
+    const plan = await fetch('/api/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: [robot.position.x, robot.position.y], targets: [id] }) }).then(r => r.json());
+    const leg = plan.legs[0], chip = $('#chip0');
+    if (!leg.ok) { chip.querySelector('.st').textContent = '失败: ' + leg.reason; toast('规划失败: ' + leg.reason); setStatus('', '规划失败'); return; }
+    chip.classList.add('going'); chip.querySelector('.st').textContent = '导航中…';
+    setStatus('nav', `导航 → ${leg.name}（${leg.length} m）`);
+    await animateLeg(leg, { id, status: r.status, name: r.name });
+    chip.classList.remove('going'); chip.classList.add('done'); chip.querySelector('.st').textContent = '✓ 到达';
+    if (r.status !== 'active') toast(`已到达 ${r.name} 的最后已知位置（该物体已消失）`);
+    setStatus('ok', '导航完成');
+  } finally { navState.running = false; go.disabled = false; go.textContent = '导航'; }
+}
+
+const UP = new THREE.Vector3(0, 0, 1);
+function animate() {
+  requestAnimationFrame(animate);
+  if (robot && viewMode !== 'free') {
+    const fwd = robotForward();
+    let pos, look;
+    if (viewMode === 'chase') {              // 第三人称: 机器人后上方, 看向前方
+      pos = robot.position.clone().addScaledVector(fwd, -3.2).addScaledVector(UP, 1.7);
+      look = robot.position.clone().addScaledVector(fwd, 2.0).addScaledVector(UP, 0.4);
+    } else {                                  // 第一人称: 机器人视线高度朝前看
+      pos = robot.position.clone().addScaledVector(UP, 0.95).addScaledVector(fwd, 0.12);
+      look = pos.clone().addScaledVector(fwd, 3.0).addScaledVector(UP, -0.15);
+    }
+    const a = navState.running ? 0.14 : 0.10;
+    camera.position.lerp(pos, a);
+    camLook.lerp(look, a);
+    camera.lookAt(camLook);
+  } else {
+    // 自由视角: 导航中做柔和目标跟随, 保持机器人在画面里
+    if (robot && navState.running) {
+      const prev = controls.target.clone();
+      controls.target.lerp(robot.position, 0.06);
+      camera.position.add(controls.target.clone().sub(prev));
+    }
+    controls.update();
+  }
+  renderer.render(scene, camera);
+}
+
+init().catch(e => { $('#loadmsg').textContent = '加载失败: ' + e.message; console.error(e); });
+</script>
+</body>
+</html>

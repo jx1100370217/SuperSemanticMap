@@ -1,0 +1,86 @@
+data:
+  bag: /home/jx/datas/0709/20260709_085938/YR-ROBOT-1421823017780_20260709_085938
+  cache: /home/jx/codes/SuperSemanticMap/outputs/depth_cache
+  img_long_side: 1280      # 4K 长边缩到 1280 (推理分辨率)
+  map_stride: 3            # front_1 6.35Hz / 2 ≈ 3.2Hz 建图帧率 (论文 3D mapping 3Hz)
+  detect_every: 2          # 每 2 个建图帧做一次检测 ≈ 1.6Hz (论文 2D 分割 1Hz)
+
+perception:                # 论文 IV-B: GroundingDINO[12] + SAM2[21]
+  gdino_model: IDEA-Research/grounding-dino-base
+  sam2_model: facebook/sam2-hiera-large
+  box_threshold: 0.35
+  text_threshold: 0.30        # 0.20 会把所有门的混合短语误判成电梯门, 恢复 0.30
+  low_score_threshold: 0.20   # ByteTrack 式低分检测下限 (第二阶段关联用)
+  # 注: GroundingDINO 无法可靠区分电梯门与普通门(视觉相同/语言激活纠缠),
+  # 电梯统一归入 door; 保留下列开关但置空(不启用电梯特判)
+  elevator_classes: []
+  elevator_high_thr: 0.35
+  # 论文 VII 承认依赖预定义 prompt 列表; 按办公室场景配置
+  prompts: [chair, table, monitor, laptop, keyboard, person, door,
+            trash can, potted plant, sofa, cabinet, whiteboard,
+            tv screen, cardboard box, bottle, backpack, refrigerator, printer,
+            water dispenser, fire extinguisher, clock]
+  # 不建实例的类别 (结构性/背景); person 仍跟踪但标记 dynamic
+  dynamic_classes: [person]
+  # 大尺寸类: 质心估计噪声大, 3D 关联半径放大 1.7x (玻璃门/大家具防实例分裂)
+  large_classes: [door, table, sofa, cabinet, whiteboard, refrigerator, tv screen]
+  max_det_area_ratio: 0.45  # 过大的框(墙/整桌面误检)不建实例
+
+tracker:                   # 论文 IV-B-1/2: 混合 KF + 3D->2D 运动补偿
+  iou_gate_high: 0.20      # 第一阶段(高分)关联 IoU 门限
+  iou_gate_low: 0.30       # 第二阶段(低分)关联 IoU 门限
+  n_init: 2                # 连续命中 n 次转 confirmed (低帧率下取小)
+  max_age_s: 3.0           # 无 3D 锚轨迹丢失该秒数后终止
+  max_age_3d_s: 8.0        # 有 3D 锚轨迹的遮挡容忍时长 (再出现靠 3D 重激活)
+  reactivate_dist: 0.8     # 新轨迹质心与 inactive 实例质心距 < 此值且同类 -> 重激活(re-activation)
+  q_pos: 30.0              # KF 过程噪声 (像素)
+  q_vel: 15.0
+  r_meas: 10.0             # 观测噪声 (像素)
+
+map:                       # 论文 IV-B-3: 概率几何一致性 (式7-9)
+  tau_abs: 0.25            # τ_ε 绝对项 (m); 论文用 LiDAR, 此处适配单目深度噪声(~6%)
+  tau_rel: 0.15            # τ_ε 相对项: τ = max(tau_abs, tau_rel*d)
+  logodds_hit: 0.85        # Observable 正增量 logit(0.7)
+  logodds_miss: -1.4       # Disappeared 惩罚 (式9 后段, 动态点加速剪除)
+  logodds_min: -2.0
+  logodds_max: 3.5
+  logodds_prune: -1.2      # L < 此值的点删除
+  logodds_init: 0.85       # 新点初始
+  inst_voxel: 0.03         # 实例点云体素 (m)
+  bg_voxel: 0.05           # 背景稠密图体素 (m)
+  depth_min: 0.3
+  depth_max: 10.0
+  min_pts_instance: 60     # 实例点数下限, 低于则视为 disappeared
+  min_pts_new: 80          # 新建实例所需最少 3D 点
+  merge_dist: 0.35         # 近距跨类别 3D 合并半径 (标签波动交给语义融合)
+  depth_mad_max: 0.15      # 检测 mask 内深度 MAD/中位数超过此值 -> 深度不可靠(玻璃/镜面), 不入图
+  center_shift_reinit: 1.2 # 关联到的检测反投影质心与实例质心距离超过此值 -> 解绑重关联
+  disappear_ratio: 0.72    # 视野内点被判 Disappeared 的比例超过此值记一次 miss
+  disappear_confirm: 4     # 连续 n 次 miss 才确认消失 (抗单目深度帧间噪声)
+  bg_subsample: 3          # 背景点云像素下采样步长
+
+semantic:                  # 论文 IV-B-4: 贝叶斯语义融合 (式10)
+  confusion_eps: 0.25      # 混淆矩阵: P(z|L=c)=1-ε (z==c), ε/(C-1) 其他
+  posterior_prune: 0.35    # 最大后验低于此值且观测>=3 次 -> 抑制 (transient misclassification)
+  min_obs_prune: 4
+
+graph:                     # 论文 IV-C: 空间边谓词参数
+  cluster_dist: 2.0        # 质心距离聚类半径 (先聚类再加边)
+  on_dz: 0.22              # On: |z_min^A - z_max^B| 容差 (m)
+  on_iou_xy: 0.30          # On: 上物体水平投影落入支撑面比例 > γ
+  beside_dxy: 1.0          # Beside: 水平质心距上限 (m)
+  beside_dz: 0.8           # Beside: 垂直质心差上限 (m)
+  beside_topk: 3           # 每实例 beside 边上限 (取最近的 k 个, 防稠密场景全连)
+  update_every: 1          # 每个建图帧后更新场景图 (论文 5Hz)
+
+vlm:                       # 论文 IV-D: VLN 接口
+  base_url: http://192.168.50.72:8299/v1
+  model: Qwen3.5-35B-A3B
+  temperature: 0.0
+
+# 人工指认 + 反投影定位的关键设施标牌 (门口标识牌只在少数帧清晰, 逐帧采样难稳定覆盖;
+# 对这类由人指认关键帧、算法 OCR+反投影验证坐标后注入, 是可靠的半自动标注)
+known_signs:
+  - text: 女洗手间
+    xyz: [-18.5, -6.1, 1.4]
+    note: 用户指认帧1783587837904990193门口柱标识牌, OCR conf0.98, 4帧反投影一致

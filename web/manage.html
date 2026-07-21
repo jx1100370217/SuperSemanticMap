@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>节点/区域管理</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e;
+          --acc:#58a6ff; --ok:#3fb950; --err:#f85149; --warn:#d29922; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--fg); font:14px 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:16px; }
+  h2 { font-size:16px; margin-bottom:12px; }
+  #bar { display:flex; gap:8px; align-items:center; margin-bottom:14px; flex-wrap:wrap; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { background:var(--panel); color:var(--dim); border:0; padding:8px 16px; cursor:pointer; font-size:14px; }
+  .seg button.active { background:#1f6feb; color:#fff; }
+  #search { flex:1; min-width:160px; max-width:320px; background:var(--panel); border:1px solid var(--line);
+            border-radius:8px; color:var(--fg); padding:8px 10px; outline:none; }
+  #count { color:var(--dim); font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--dim); font-weight:600; padding:8px 10px; border-bottom:2px solid var(--line); position:sticky; top:0; background:var(--bg); }
+  td { padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  tr:hover td { background:#161b2288; }
+  .tag { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; background:#21262d; }
+  input.edit { background:#0d1117; border:1px solid var(--line); border-radius:6px; color:var(--fg); padding:4px 8px; width:100%; font-size:13px; }
+  button.act { background:#21262d; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; font-size:12px; margin-right:4px; }
+  button.act:hover { border-color:var(--acc); }
+  button.del:hover { border-color:var(--err); color:var(--err); }
+  button.save { background:#1f6feb; border-color:#1f6feb; }
+  #wrap { max-height:calc(100vh - 120px); overflow-y:auto; border:1px solid var(--line); border-radius:10px; }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1f6feb; color:#fff;
+           padding:9px 18px; border-radius:8px; opacity:0; transition:.3s; pointer-events:none; }
+  .dot { width:9px; height:9px; border-radius:50%; display:inline-block; margin-right:6px; }
+</style>
+</head>
+<body>
+<h2>📋 节点 / 区域 管理（增删改查）</h2>
+<div id="bar">
+  <div class="seg">
+    <button data-t="inst" class="active">实例节点</button>
+    <button data-t="sign">文字标牌</button>
+    <button data-t="region">区域</button>
+  </div>
+  <input id="search" placeholder="搜索 名称/类别/文字…">
+  <span id="count"></span>
+</div>
+<div id="wrap"><table id="tbl"></table></div>
+<div id="toast"></div>
+
+<script>
+const PALETTE = [[230,25,75],[60,180,75],[255,225,25],[0,130,200],[245,130,48],[145,30,180],[70,240,240],[240,50,230],[210,245,60],[250,190,212],[0,128,128],[220,190,255],[170,110,40],[255,250,200],[128,0,0],[170,255,195],[128,128,0],[255,215,180],[0,0,128],[128,128,128]];
+let kind = 'inst', items = [], editing = null;
+const $ = s => document.querySelector(s);
+const toast = m => { const t = $('#toast'); t.textContent = m; t.style.opacity = 1; setTimeout(() => t.style.opacity = 0, 2200); };
+
+async function load() {
+  items = await fetch('/api/list?type=' + kind).then(r => r.json());
+  render();
+}
+function render() {
+  const q = $('#search').value.trim().toLowerCase();
+  const cols = kind === 'region'
+    ? ['id', '区域名', '类型', '大小', '实例数', '操作']
+    : kind === 'sign'
+      ? ['id', '识别文字', '置信', '位置', '操作']
+      : ['id', '名称', '类别', '状态', '位置', '操作'];
+  let rows = items.filter(it => {
+    if (!q) return true;
+    const s = (kind === 'region' ? it.name : kind === 'sign' ? it.text : (it.name + it.label)) || '';
+    return s.toLowerCase().includes(q);
+  });
+  $('#count').textContent = `${rows.length} / ${items.length} 条`;
+  const html = ['<thead><tr>' + cols.map(c => `<th>${c}</th>`).join('') + '</tr></thead><tbody>'];
+  for (const it of rows) html.push(rowHtml(it));
+  html.push('</tbody>');
+  $('#tbl').innerHTML = html.join('');
+}
+function col(it) {
+  const c = kind === 'region' ? it.color : (it.label === 'sign' ? [255,190,30] : PALETTE[it.id % PALETTE.length]);
+  return `rgb(${c.join(',')})`;
+}
+function rowHtml(it) {
+  const ed = editing === it.id;
+  const nameCell = ed
+    ? `<input class="edit" id="ed_name" value="${(kind==='region'?it.name:kind==='sign'?it.text:it.name)||''}">`
+    : `<span class="dot" style="background:${col(it)}"></span>${kind==='region'?it.name:kind==='sign'?it.text:it.name}`;
+  const pos = it.centroid ? `(${it.centroid.map(v=>v.toFixed(1)).join(', ')})` : (it.size_m?`${it.size_m[0]}×${it.size_m[1]}m`:'—');
+  const acts = ed
+    ? `<button class="act save" onclick="saveEdit(${it.id})">保存</button><button class="act" onclick="cancelEdit()">取消</button>`
+    : `<button class="act" onclick="startEdit(${it.id})">改名</button><button class="act del" onclick="del(${it.id})">删除</button>`;
+  if (kind === 'region')
+    return `<tr><td>R${it.id}</td><td>${nameCell}</td><td><span class="tag">${it.type_zh||it.kind}</span></td><td>${it.size_m?it.size_m[0]+'×'+it.size_m[1]+'m':'—'}</td><td>${(it.members||[]).length}</td><td>${acts}</td></tr>`;
+  if (kind === 'sign')
+    return `<tr><td>${it.id}</td><td>${nameCell}</td><td>${((it.conf||0)*100).toFixed(0)}%</td><td>${pos}</td><td>${acts}</td></tr>`;
+  const st = it.status === 'active' ? '<span style="color:var(--ok)">在场</span>' : '<span style="color:var(--err)">已消失</span>';
+  return `<tr><td>${it.id}</td><td>${nameCell}</td><td><span class="tag">${it.label}</span></td><td>${st}</td><td>${pos}</td><td>${acts}</td></tr>`;
+}
+function startEdit(id) { editing = id; render(); setTimeout(()=>$('#ed_name')?.focus(),0); }
+function cancelEdit() { editing = null; render(); }
+async function saveEdit(id) {
+  const v = $('#ed_name').value.trim();
+  const field = kind === 'sign' ? 'text' : 'name';
+  await edit('update', id, { [field]: v });
+  editing = null;
+}
+async function del(id) {
+  const it = items.find(x => x.id === id);
+  const nm = kind === 'region' ? it.name : kind === 'sign' ? it.text : it.name;
+  if (!confirm(`确认删除 ${nm} (id=${id})？此操作会写入地图文件。`)) return;
+  await edit('delete', id, null);
+}
+async function edit(action, id, fields) {
+  const r = await fetch('/api/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: kind, action, id, fields }) }).then(r => r.json());
+  if (r.error) { toast('失败: ' + r.error); return; }
+  toast(action === 'delete' ? '已删除' : '已保存（地图已更新）');
+  await load();
+}
+document.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.seg button').forEach(x => x.classList.remove('active'));
+  b.classList.add('active'); kind = b.dataset.t; editing = null; load();
+});
+$('#search').oninput = render;
+load();
+</script>
+</body>
+</html>
