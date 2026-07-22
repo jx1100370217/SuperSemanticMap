@@ -16,14 +16,25 @@ perception:                # 论文 IV-B: GroundingDINO[12] + SAM2[21]
   elevator_classes: []
   elevator_high_thr: 0.35
   # 论文 VII 承认依赖预定义 prompt 列表; 按办公室场景配置
-  prompts: [chair, table, monitor, laptop, keyboard, person, door,
-            trash can, potted plant, sofa, cabinet, whiteboard,
-            tv screen, cardboard box, bottle, backpack, refrigerator, printer,
-            water dispenser, fire extinguisher, clock]
+  # 由全帧 VLM(Qwen3.5) 分析 28楼+1楼 5429 帧发现→归并同义/剔背景结构 得到, 覆盖两楼层
+  prompts: [
+            # 室内通用 + 办公室(28楼)
+            chair, table, monitor, laptop, keyboard, mouse, printer, cabinet, shelf,
+            whiteboard, sofa, tv screen, refrigerator, water dispenser, fire extinguisher,
+            trash can, potted plant, cardboard box, bottle, cup, backpack, lamp, clock,
+            glass partition, person, door, elevator,
+            # 大堂 / 前台 / 智能柜(1楼室内)
+            reception desk, parcel locker, turnstile, kiosk, vending machine, bench,
+            # 室外广场(1楼室外)
+            bicycle, car, scooter, motorcycle, tricycle, tree, bush, fire hydrant,
+            planter, stroller, umbrella, street light,
+            # 标识
+            exit sign]
   # 不建实例的类别 (结构性/背景); person 仍跟踪但标记 dynamic
   dynamic_classes: [person]
   # 大尺寸类: 质心估计噪声大, 3D 关联半径放大 1.7x (玻璃门/大家具防实例分裂)
-  large_classes: [door, table, sofa, cabinet, whiteboard, refrigerator, tv screen]
+  large_classes: [door, table, sofa, cabinet, whiteboard, refrigerator, tv screen,
+                  reception desk, parcel locker, glass partition, kiosk, car, tree, elevator]
   max_det_area_ratio: 0.45  # 过大的框(墙/整桌面误检)不建实例
 
 tracker:                   # 论文 IV-B-1/2: 混合 KF + 3D->2D 运动补偿
@@ -80,7 +91,5 @@ vlm:                       # 论文 IV-D: VLN 接口
 
 # 人工指认 + 反投影定位的关键设施标牌 (门口标识牌只在少数帧清晰, 逐帧采样难稳定覆盖;
 # 对这类由人指认关键帧、算法 OCR+反投影验证坐标后注入, 是可靠的半自动标注)
-known_signs:
-  - text: 女洗手间
-    xyz: [-18.5, -6.1, 1.4]
-    note: 用户指认帧1783587837904990193门口柱标识牌, OCR conf0.98, 4帧反投影一致
+known_signs: []   # 数据特定的人工注入标牌; 换数据集必须清空!
+                  # (旧值是 28 楼门口"女洗手间"的硬编码坐标, 用到别的数据集会跨数据误报+位置乱飘)
