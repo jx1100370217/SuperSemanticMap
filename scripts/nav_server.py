@@ -124,6 +124,24 @@ def build_stop():
     return {"ok": True, "stopped": False}
 
 
+# ---- 服务器目录浏览 (建图路径选择, 限 HOME 内防遍历) ----
+BROWSE_ROOT = Path.home().resolve()
+
+
+def browse_dir(d):
+    try:
+        p = (Path(d) if d else BROWSE_ROOT / "datas").resolve()
+        if p != BROWSE_ROOT and BROWSE_ROOT not in p.parents:
+            p = BROWSE_ROOT           # 越界(试图出 HOME) → 拉回根
+        if not p.is_dir():
+            p = BROWSE_ROOT
+        dirs = sorted(x.name for x in p.iterdir() if x.is_dir() and not x.name.startswith("."))
+    except Exception:
+        p = BROWSE_ROOT
+        dirs = []
+    return {"path": str(p), "parent": (None if p == BROWSE_ROOT else str(p.parent)), "dirs": dirs}
+
+
 # ---- 地图管理: 列表 / 设为导航地图 / 删除 ----
 def list_maps():
     cur = NAVMAP_DIR.resolve().parent.name if NAVMAP_DIR.is_symlink() else None
@@ -266,6 +284,10 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(build_status(), ensure_ascii=False).encode())
         if path == "/api/maps":
             return self._send(200, json.dumps(list_maps(), ensure_ascii=False).encode())
+        if path == "/api/browse":
+            from urllib.parse import parse_qs, urlparse
+            d = parse_qs(urlparse(self.path).query).get("path", [""])[0]
+            return self._send(200, json.dumps(browse_dir(d), ensure_ascii=False).encode())
         if path.startswith("/live/"):
             p = safe_under(LIVE_DIR, path[6:])
             return self._file(p) if p else self._send(404, b'{"error":"not found"}')

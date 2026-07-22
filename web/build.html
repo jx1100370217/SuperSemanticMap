@@ -50,6 +50,18 @@
   .mini { flex:none; padding:4px 8px; font-size:11px; border-radius:6px; }
   .mini.del { color:var(--err); border-color:#6e2b2b; }
   .mini.del.confirm { background:#6e2b2b; color:#fff; }
+  #dirmodal { display:none; position:fixed; inset:0; background:#000a; z-index:50; align-items:center; justify-content:center; }
+  #dirmodal.on { display:flex; }
+  .dbox { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; width:540px; max-width:92vw; }
+  .dhdr { font-size:14px; font-weight:600; margin-bottom:8px; }
+  #dcur { font-size:12px; color:var(--acc); word-break:break-all; margin-bottom:8px; padding:6px 8px; background:#0d1117; border:1px solid var(--line); border-radius:6px; }
+  #dlist { max-height:340px; overflow-y:auto; border:1px solid var(--line); border-radius:8px; }
+  .ditem { padding:7px 10px; cursor:pointer; font-size:13px; border-bottom:1px solid #ffffff10; }
+  .ditem:hover { background:#ffffff12; }
+  .drow { display:flex; gap:8px; margin-top:10px; }
+  .drow button { flex:1; }
+  .drow .ok { background:#238636; border-color:#238636; }
+  .drow button:disabled { opacity:.4; cursor:not-allowed; }
 </style>
 </head>
 <body>
@@ -58,8 +70,8 @@
   <h3>🔨 增量建图 <span id="led" class="led"></span></h3>
   <label>原始建图数据路径（服务器绝对路径）</label>
   <input type="text" id="path" value="/home/jx/datas/0709/20260709_085938/YR-ROBOT-1421823017780_20260709_085938">
-  <label>或 选择数据文件夹（大数据建议用上方路径）</label>
-  <input type="file" id="folder" webkitdirectory directory>
+  <label>或 浏览服务器目录选择建图路径</label>
+  <button type="button" id="browse" style="width:100%;text-align:left;background:#21262d">📁 浏览服务器目录…</button>
   <label>地图命名</label>
   <input type="text" id="mapname" value="my_map_01">
   <div class="chk" style="color:var(--ok)">✓ 实例建图 + 语义区域生长 + OCR标牌 + 实例描述 同步进行</div>
@@ -79,6 +91,18 @@
 </div>
 <div id="hint">增量建图过程实时展示：点云逐步稠密 · 实例逐个出现 · 完成后语义区域划分。可随时停止/重建。</div>
 <div id="toast"></div>
+<div id="dirmodal">
+  <div class="dbox">
+    <div class="dhdr">📁 选择建图数据目录（服务器路径）</div>
+    <div id="dcur"></div>
+    <div id="dlist"></div>
+    <div class="drow">
+      <button id="dup">⬆ 上级</button>
+      <button id="dpick" class="ok">✓ 选此目录为建图路径</button>
+      <button id="dcancel">取消</button>
+    </div>
+  </div>
+</div>
 
 <script src="/web/three.min.js"></script>
 <script src="/web/OrbitControls.js"></script>
@@ -263,13 +287,24 @@ async function poll() {
   if (polling) setTimeout(poll, 1500);
 }
 
-$('#folder').onchange = e => {
-  const f = e.target.files[0];
-  if (f && f.webkitRelativePath) {
-    const top = f.webkitRelativePath.split('/')[0];
-    toast('已选文件夹「' + top + '」— 浏览器无法获取绝对路径, 请在上方路径框填写其服务器完整路径');
-  }
-};
+// 服务器目录浏览器: 浏览服务器上的目录, 选中即把绝对路径填入建图路径 (不上传文件)
+let curBrowse = '';
+async function browseTo(d) {
+  let r;
+  try { r = await fetch('/api/browse?path=' + encodeURIComponent(d)).then(x => x.json()); } catch (e) { return; }
+  curBrowse = r.path;
+  $('#dcur').textContent = r.path;
+  const base = r.path.replace(/\/+$/, '');
+  $('#dlist').innerHTML = r.dirs.length
+    ? r.dirs.map(n => `<div class="ditem" data-p="${base}/${n}">📁 ${n}</div>`).join('')
+    : '<div class="ditem" style="color:var(--dim);cursor:default">（无子目录 — 可直接「选此目录」）</div>';
+  $('#dlist').querySelectorAll('.ditem[data-p]').forEach(el => el.onclick = () => browseTo(el.dataset.p));
+  $('#dup').disabled = !r.parent;
+  $('#dup').onclick = () => r.parent && browseTo(r.parent);
+}
+$('#browse').onclick = () => { $('#dirmodal').classList.add('on'); browseTo($('#path').value.trim()); };
+$('#dpick').onclick = () => { $('#path').value = curBrowse; $('#dirmodal').classList.remove('on'); toast('建图路径已设为 ' + curBrowse); };
+$('#dcancel').onclick = () => $('#dirmodal').classList.remove('on');
 $('#start').onclick = async () => {
   const data_path = $('#path').value.trim(), map_name = $('#mapname').value.trim();
   if (!data_path || !map_name) { toast('请填写数据路径和地图名'); return; }
